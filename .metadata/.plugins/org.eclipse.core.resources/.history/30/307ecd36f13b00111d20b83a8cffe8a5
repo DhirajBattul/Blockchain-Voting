@@ -1,0 +1,67 @@
+package com.dhiraj.blockchain_voting.security;
+
+import com.dhiraj.blockchain_voting.service.CryptoService;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+
+/**
+ * ValidatorKeyStore holds the in-memory RSA key pair for this validator node.
+ *
+ * Design decisions:
+ *
+ *  - The PrivateKey is generated at startup and kept ONLY in memory.
+ *    It is never written to the database or disk.
+ *    This is what makes it true Proof-of-Authority — possession of the private
+ *    key is the authority. Nobody can fake a signature without it.
+ *
+ *  - The PublicKey is stored in the validators table so any verifier
+ *    (the audit endpoint, external auditors) can independently check
+ *    every block's signature without trusting the server.
+ *
+ *  - In production with multiple validator nodes, each node runs its own
+ *    instance and holds its own private key. Their public keys are shared
+ *    and registered in the validators table during onboarding.
+ *
+ *  - If this process restarts, a new key pair is generated. Blocks signed
+ *    with the old key retain their old validator_id and old public key in
+ *    the DB — audit still passes for those blocks because the public key
+ *    was written at registration time.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class ValidatorKeyStore {
+
+    private final CryptoService cryptoService;
+
+    @Getter
+    private PrivateKey privateKey;
+
+    @Getter
+    private PublicKey publicKey;
+
+    /**
+     * Generates a fresh key pair and returns the Base64-encoded public key
+     * to be stored in the validators table.
+     * Called once by AppConfig during the seed-validator step.
+     */
+    public String generateAndStoreKeyPair() {
+        KeyPair kp = cryptoService.generateKeyPair();
+        this.privateKey = kp.getPrivate();
+        this.publicKey  = kp.getPublic();
+        String encodedPublicKey = cryptoService.encodePublicKey(publicKey);
+        log.info("ValidatorKeyStore: new key pair generated. Public key (first 40 chars): {}...",
+                encodedPublicKey.substring(0, 40));
+        return encodedPublicKey;
+    }
+
+    public boolean isInitialized() {
+        return privateKey != null && publicKey != null;
+    }
+}

@@ -1,0 +1,276 @@
+package com.dhiraj.blockchain_voting.service;
+
+import com.dhiraj.blockchain_voting.dto.response.TallyResponse;
+import com.dhiraj.blockchain_voting.entity.Block;
+import com.dhiraj.blockchain_voting.entity.Candidate;
+import com.dhiraj.blockchain_voting.entity.Election;
+import com.dhiraj.blockchain_voting.exception.ElectionNotFoundException;
+import com.dhiraj.blockchain_voting.repository.BlockRepository;
+import com.dhiraj.blockchain_voting.repository.CandidateRepository;
+import com.dhiraj.blockchain_voting.repository.ElectionRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * TallyService computes election results by traversing the blockchain directly.
+ *
+ * ── Why traverse the blockchain instead of reading candidate.voteCount? ────
+ *
+ * The candidate.voteCount column in the DB is a convenience counter
+ * incremented at vote-cast time. A DB admin could UPDATE it to any value
+ * without touching the blockchain. Reading it directly as "the result"
+ * would make the election outcome trivially manipulable.
+ *
+ * This service counts votes by:
+ *   1. Fetching every Block from the chain ordered by blockIndex
+ *   2. Skipping the genesis block (voteData = "GENESIS")
+ *   3. Parsing each block's voteData JSON to extract candidateId
+ *   4. Only counting blocks whose electionId matches the requested election
+ *   5. Counting candidateId occurrences — this is the authoritative tally
+ *
+ * The DB voteCount is shown alongside for comparison. Any mismatch between
+ * the two is flagged as a tamper warning.
+ *
+ * ── Chain validation before tally ────────────────────────────────────────
+ *
+ * Before counting, the full chain is validated (hash + signature + linkage).
+ * If chainValid = false, the tally is still returned but marked UNVERIFIED.
+ * This is intentional — even a broken chain gives partial information,
+ * and the consumer can decide how to handle it.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class TallyService {
+
+    private final ElectionRepository  electionRepository;
+    private final CandidateRepository candidateRepository;
+    private final BlockRepository     blockRepository;
+    private final BlockchainService   blockchainService;
+    private final ConsensusService    consensusService;
+    private final ObjectMapper        objectMapper;
+
+    // ── Public API ────────────────────────────────────────────────────────────
+
+    /**
+     * Computes the full tally for a given election by reading the blockchain.
+     *
+     * @param electionId  UUID of the election to tally
+     * @return            TallyResponse with ranked results and tamper indicators
+     */
+    @Transactional(readOnly = true)
+    public TallyResponse computeTally(UUID electionId) {
+        Election election = electionRepository.findById(electionId)
+                .orElseThrow(() -> new ElectionNotFoundException(
+                        "Election not found: " + electionId));
+
+        List<Candidate> candidates = candidateRepository
+                .findByElectionElectionId(electionId);
+
+        // ── Step 1: validate the full chain ──────────────────────────────────
+        boolean chainValid = validateChain();
+
+        // ── Step 2: traverse chain and count votes for this election ─────────
+        Map<UUID, Integer> blockchainCounts = countVotesFromChain(electionId);
+
+        // ── Step 3: build ranked results per candidate ────────────────────────
+        int totalOnChain = blockchainCounts.values().stream()
+                .mapToInt(Integer::intValue).sum();
+
+        List<TallyResponse.CandidateResult> results = buildRankedResults(
+                candidates, blockchainCounts, totalOnChain);
+
+        // ── Step 4: determine winner / tie ────────────────────────────────────
+        boolean isTie = false;
+        TallyResponse.CandidateResult winner = null;
+
+        if (!results.isEmpty() && totalOnChain > 0) {
+            int topVotes = results.get(0).getBlockchainVoteCount();
+            long topCount = results.stream()
+                    .filter(r -> r.getBlockchainVoteCount() == topVotes)
+                    .count();
+            isTie = topCount > 1;
+            winner = isTie ? null : results.get(0);
+        }
+
+        // ── Step 5: check if DB counts match blockchain counts ────────────────
+        boolean countsMatch = results.stream()
+                .allMatch(TallyResponse.CandidateResult::isCountVerified);
+
+        if (!countsMatch) {
+            log.warn("TALLY MISMATCH for election '{}': blockchain counts differ from DB counts. " +
+                     "Possible DB tampering detected.", election.getTitle());
+        }
+
+        // ── Step 6: build message ─────────────────────────────────────────────
+        String message = buildMessage(chainValid, countsMatch, winner, isTie,
+                totalOnChain, election.getTitle());
+
+        return TallyResponse.builder()
+                .electionId(election.getElectionId())
+                .electionTitle(election.getTitle())
+                .electionStatus(election.getStatus())
+                .totalVotesOnChain(totalOnChain)
+                .totalVotesInDb(election.getTotalVotes())
+                .chainValid(chainValid)
+                .countsMatch(countsMatch)
+                .winner(winner)
+                .isTie(isTie)
+                .results(results)
+                .tallyComputedAt(LocalDateTime.now())
+                .message(message)
+                .build();
+    }
+
+    // ── Chain traversal ───────────────────────────────────────────────────────
+
+    /**
+     * Traverses every block in the chain and counts votes per candidateId
+     * for the given election. Skips genesis block and blocks from other elections.
+     *
+     * Returns: Map<candidateId, voteCount>
+     */
+    private Map<UUID, Integer> countVotesFromChain(UUID electionId) {
+        List<Block> chain = blockRepository.findAllByOrderByBlockIndexAsc();
+        Map<UUID, Integer> counts = new HashMap<>();
+
+        for (Block block : chain) {
+            // Skip genesis block
+            if ("GENESIS".equals(block.getVoteData())) {
+                continue;
+            }
+
+            try {
+                JsonNode node = objectMapper.readTree(block.getVoteData());
+
+                // Only count votes for the requested election
+                String blockElectionId = node.path("electionId").asText();
+                if (!electionId.toString().equals(blockElectionId)) {
+                    continue;
+                }
+
+                String candidateIdStr = node.path("candidateId").asText();
+                if (candidateIdStr.isBlank()) {
+                    log.warn("Block #{} has empty candidateId in voteData — skipping",
+                            block.getBlockIndex());
+                    continue;
+                }
+
+                UUID candidateId = UUID.fromString(candidateIdStr);
+                counts.merge(candidateId, 1, Integer::sum);
+
+            } catch (Exception e) {
+                log.error("Failed to parse voteData in block #{}: {}",
+                        block.getBlockIndex(), e.getMessage());
+            }
+        }
+
+        log.info("Chain traversal complete for election {}: {} votes counted across {} total blocks",
+                electionId, counts.values().stream().mapToInt(i -> i).sum(), chain.size() - 1);
+
+        return counts;
+    }
+
+    /**
+     * Builds the ranked candidate result list.
+     * Sorted highest to lowest by blockchainVoteCount.
+     * Rank is assigned after sorting (1 = most votes).
+     */
+    private List<TallyResponse.CandidateResult> buildRankedResults(
+            List<Candidate> candidates,
+            Map<UUID, Integer> blockchainCounts,
+            int totalOnChain) {
+
+        List<TallyResponse.CandidateResult> results = candidates.stream()
+                .map(candidate -> {
+                    int chainCount = blockchainCounts
+                            .getOrDefault(candidate.getCandidateId(), 0);
+                    int dbCount    = candidate.getVoteCount();
+                    boolean match  = chainCount == dbCount;
+
+                    double percentage = totalOnChain == 0 ? 0.0
+                            : Math.round((chainCount * 100.0 / totalOnChain) * 100.0) / 100.0;
+
+                    return TallyResponse.CandidateResult.builder()
+                            .candidateId(candidate.getCandidateId())
+                            .name(candidate.getName())
+                            .party(candidate.getParty())
+                            .blockchainVoteCount(chainCount)
+                            .dbVoteCount(dbCount)
+                            .countVerified(match)
+                            .votePercentage(percentage)
+                            .build();
+                })
+                .sorted(Comparator.comparingInt(
+                        TallyResponse.CandidateResult::getBlockchainVoteCount).reversed())
+                .collect(Collectors.toList());
+
+        // Assign ranks after sorting
+        for (int i = 0; i < results.size(); i++) {
+            results.get(i).setRank(i + 1);
+        }
+
+        return results;
+    }
+
+    /**
+     * Validates the full chain: hash integrity + PoA signature + chain linkage.
+     * This runs before tallying so the result can be marked UNVERIFIED if broken.
+     */
+    private boolean validateChain() {
+        List<Block> chain = blockRepository.findAllByOrderByBlockIndexAsc();
+        if (chain.isEmpty()) return false;
+
+        for (int i = 0; i < chain.size(); i++) {
+            Block block = chain.get(i);
+
+            String recomputed = blockchainService.computeHash(block);
+            if (!recomputed.equals(block.getCurrentHash())) {
+                log.error("HASH MISMATCH at block #{} during tally", block.getBlockIndex());
+                return false;
+            }
+
+            if (!consensusService.verifyBlockSignature(block)) {
+                log.error("INVALID SIGNATURE at block #{} during tally", block.getBlockIndex());
+                return false;
+            }
+
+            if (i > 0 && !block.getPreviousHash().equals(chain.get(i - 1).getCurrentHash())) {
+                log.error("CHAIN LINK BROKEN at block #{} during tally", block.getBlockIndex());
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String buildMessage(boolean chainValid, boolean countsMatch,
+                                TallyResponse.CandidateResult winner, boolean isTie,
+                                int totalVotes, String electionTitle) {
+        if (!chainValid) {
+            return "WARNING: Chain integrity check FAILED. " +
+                   "Results are UNVERIFIED — the blockchain may have been tampered with.";
+        }
+        if (!countsMatch) {
+            return "WARNING: Blockchain counts differ from database counts. " +
+                   "Possible database tampering detected. Blockchain counts are authoritative.";
+        }
+        if (totalVotes == 0) {
+            return "No votes have been cast in '" + electionTitle + "' yet.";
+        }
+        if (isTie) {
+            return "Election '" + electionTitle + "' result: TIE — multiple candidates share the top vote count.";
+        }
+        return "Election '" + electionTitle + "' result verified. " +
+               "Winner: " + winner.getName() + " with " +
+               winner.getBlockchainVoteCount() + " votes (" +
+               winner.getVotePercentage() + "%). Chain is intact.";
+    }
+}

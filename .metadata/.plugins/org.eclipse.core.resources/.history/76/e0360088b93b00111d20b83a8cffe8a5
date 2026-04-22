@@ -1,0 +1,126 @@
+package com.dhiraj.blockchain_voting.controller;
+
+import com.dhiraj.blockchain_voting.dto.response.ApiResponse;
+import com.dhiraj.blockchain_voting.service.CryptoService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.security.PrivateKey;
+import java.util.UUID;
+
+/**
+ * DEV-ONLY controller — active only when spring.profiles.active=dev
+ *
+ * PURPOSE:
+ *   During development, there is no frontend to sign votes client-side.
+ *   This endpoint accepts a private key + vote identifiers, produces the
+ *   digital signature, and returns it so you can paste it into Postman.
+ *
+ *   In production (profile = prod), this controller does NOT exist.
+ *   Spring's @Profile("dev") ensures it is never registered in prod.
+ *
+ * TO ENABLE:
+ *   Add this to application.properties:
+ *     spring.profiles.active=dev
+ *
+ * TO DISABLE FOR PRODUCTION:
+ *   Either remove the line above, or set:
+ *     spring.profiles.active=prod
+ *
+ * NEVER expose this endpoint in production — it accepts private keys
+ * over the network which defeats the entire security model.
+ */
+@RestController
+@RequestMapping("/api/v1/dev")
+@RequiredArgsConstructor
+@Profile("dev")
+public class DevToolsController {
+
+    private final CryptoService cryptoService;
+
+    /**
+     * POST /api/v1/dev/sign
+     *
+     * Give it your voter UUID, election UUID, candidate UUID, and the
+     * base64 private key you received at registration. It returns the
+     * digital signature ready to paste into POST /api/v1/votes.
+     *
+     * Request body:
+     * {
+     *   "voterId":        "uuid",
+     *   "electionId":     "uuid",
+     *   "candidateId":    "uuid",
+     *   "base64PrivateKey": "MIIEv..."
+     * }
+     */
+    @PostMapping("/sign")
+    public ResponseEntity<ApiResponse<SignResponse>> generateSignature(
+            @Valid @RequestBody SignRequest request) {
+
+        // Reconstruct the private key from Base64
+        PrivateKey privateKey = cryptoService.decodePrivateKey(request.getBase64PrivateKey());
+
+        // Build the exact payload VotingService will verify
+        String payload = request.getVoterId()
+                + ":" + request.getElectionId()
+                + ":" + request.getCandidateId();
+
+        // Sign it
+        String signature = cryptoService.sign(payload, privateKey);
+
+        SignResponse response = new SignResponse();
+        response.setPayload(payload);
+        response.setDigitalSignature(signature);
+        response.setReadyToUse(buildVoteJson(
+                request.getElectionId(),
+                request.getCandidateId(),
+                signature));
+
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    // ── Inner DTOs ───────────────────────────────────────────────────────────
+
+    @Data
+    public static class SignRequest {
+
+        @NotBlank(message = "voterId is required")
+        private String voterId;
+
+        @NotBlank(message = "electionId is required")
+        private String electionId;
+
+        @NotBlank(message = "candidateId is required")
+        private String candidateId;
+
+        @NotBlank(message = "base64PrivateKey is required")
+        private String base64PrivateKey;
+    }
+
+    @Data
+    public static class SignResponse {
+        /** The exact string that was signed — for verification reference */
+        private String payload;
+
+        /** The Base64 RSA signature — paste this into POST /api/v1/votes */
+        private String digitalSignature;
+
+        /** The complete ready-to-use JSON body for POST /api/v1/votes */
+        private String readyToUse;
+    }
+
+    private String buildVoteJson(String electionId, String candidateId, String signature) {
+        return String.format("""
+                {
+                  "electionId": "%s",
+                  "candidateId": "%s",
+                  "digitalSignature": "%s"
+                }""", electionId, candidateId, signature);
+    }
+}

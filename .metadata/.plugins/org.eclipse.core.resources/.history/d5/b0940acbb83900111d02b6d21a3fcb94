@@ -1,0 +1,5 @@
+package com.dhiraj.blockchain_voting.repository;
+
+public interface ValidatorRepository {
+
+}

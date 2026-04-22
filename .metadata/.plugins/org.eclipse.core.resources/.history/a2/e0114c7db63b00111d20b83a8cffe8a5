@@ -1,0 +1,31 @@
+spring.application.name=blockchain-voting
+
+server.port=8080
+
+# ===============================
+# Database Configuration (PostgreSQL)
+# ===============================
+spring.datasource.url=jdbc:postgresql://localhost:5432/voting_db
+spring.datasource.username=postgres
+spring.datasource.password=4565
+spring.datasource.driver-class-name=org.postgresql.Driver
+
+# ===============================
+# JPA / Hibernate Configuration
+# ===============================
+# 'update' automatically creates and updates tables based on your Java Entities
+spring.jpa.hibernate.ddl-auto=update
+
+# Show SQL queries in the console for debugging
+spring.jpa.show-sql=true
+spring.jpa.properties.hibernate.format_sql=true
+spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
+
+
+app.jwt.secret=9ApCrIzB9oEvaxP5vAUlXRAhpnp7WpOq+MyDgwlC/Vw=
+app.jwt.expiration-ms=86400000
+
+app.admin.email=admin@voting.com
+app.admin.password=admin123
+
+

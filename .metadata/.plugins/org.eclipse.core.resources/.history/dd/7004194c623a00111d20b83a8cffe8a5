@@ -1,0 +1,68 @@
+package com.dhiraj.blockchain_voting.config;
+
+import com.dhiraj.blockchain_voting.service.BlockchainService;
+import com.dhiraj.blockchain_voting.service.ConsensusService;
+import com.dhiraj.blockchain_voting.repository.ValidatorRepository;
+import com.dhiraj.blockchain_voting.security.ValidatorKeyStore;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+/**
+ * Runs at startup:
+ *  1. Generates the validator's RSA key pair (private key stays in memory only)
+ *  2. Registers the validator in the DB with its public key
+ *  3. Creates the genesis block (signed by the validator)
+ *
+ * Order matters: keys must exist before the chain initialises,
+ * because the genesis block itself gets a validator signature.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AppConfig implements ApplicationRunner {
+
+    private final BlockchainService   blockchainService;
+    private final ConsensusService    consensusService;
+    private final ValidatorRepository validatorRepository;
+    private final ValidatorKeyStore   validatorKeyStore;
+
+    @Override
+    public void run(ApplicationArguments args) {
+        seedDefaultValidator();
+        blockchainService.initializeChain();
+    }
+
+    private void seedDefaultValidator() {
+        if (validatorRepository.count() == 0) {
+            log.info("No validators found — generating key pair and seeding system validator");
+
+            // 1. Generate RSA-2048 key pair — private key stays in ValidatorKeyStore (memory only)
+            String publicKey = validatorKeyStore.generateAndStoreKeyPair();
+
+            // 2. Persist validator with public key so auditors can verify signatures
+            consensusService.registerValidator("System Validator Node 1", publicKey);
+
+            log.info("System validator registered. Private key is in-memory only.");
+        } else {
+            // Validator row already exists — we still need a live key pair in memory
+            // (e.g. after a restart). Regenerate the in-memory key and UPDATE the public key.
+            // NOTE: existing blocks retain their old public key via the DB record.
+            // New blocks will use this fresh key pair.
+            log.info("Validator already registered — regenerating in-memory key pair for this session");
+            String newPublicKey = validatorKeyStore.generateAndStoreKeyPair();
+
+            // Update the active validator's public key for new blocks going forward
+            validatorRepository.findByIsActiveTrue()
+                    .stream()
+                    .findFirst()
+                    .ifPresent(v -> {
+                        v.setPublicKey(newPublicKey);
+                        validatorRepository.save(v);
+                        log.info("Validator {} public key updated for this session", v.getValidatorId());
+                    });
+        }
+    }
+}

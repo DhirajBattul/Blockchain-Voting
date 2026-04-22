@@ -1,0 +1,5 @@
+package com.dhiraj.blockchain_voting.exception;
+
+public class ElectionNotActiveException {
+
+}

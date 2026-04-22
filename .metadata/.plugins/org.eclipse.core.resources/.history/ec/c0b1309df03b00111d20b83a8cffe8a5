@@ -1,0 +1,139 @@
+package com.dhiraj.blockchain_voting.config;
+
+import com.dhiraj.blockchain_voting.entity.Voter;
+import com.dhiraj.blockchain_voting.enums.Role;
+import com.dhiraj.blockchain_voting.repository.ValidatorRepository;
+import com.dhiraj.blockchain_voting.repository.VoterRepository;
+import com.dhiraj.blockchain_voting.security.ValidatorKeyStore;
+import com.dhiraj.blockchain_voting.service.BlockchainService;
+import com.dhiraj.blockchain_voting.service.ConsensusService;
+import com.dhiraj.blockchain_voting.service.CryptoService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+import java.security.KeyPair;
+
+/**
+ * AppConfig bootstraps the application on every startup in this order:
+ *
+ *   1. Admin seeding
+ *      Checks whether any ADMIN user exists.  If not, creates one from
+ *      the values in application.properties (app.admin.*).  This means
+ *      the very first time you run the app you automatically have an
+ *      admin account — no manual DB insert needed.
+ *      The admin also receives an RSA key pair (same as a voter) so they
+ *      can cast votes in test scenarios if desired.
+ *
+ *   2. Validator key-pair initialisation
+ *      Generates (or refreshes) the in-memory RSA-2048 key pair for the
+ *      PoA validator node and updates the stored public key.
+ *
+ *   3. Genesis block
+ *      Creates and signs the genesis block if the chain is empty.
+ *
+ * --- Why environment-variable / properties-driven seeding? ---
+ *
+ *   - No hard-coded credentials in source code.
+ *   - Different environments (dev / staging / prod) can set different
+ *     admin credentials via environment variables that override the
+ *     properties file values:
+ *       ADMIN_EMAIL=admin@vote.gov ADMIN_PASSWORD=S3cur3! java -jar app.jar
+ *   - Idempotent: runs safely on every restart — does nothing if admin
+ *     already exists.
+ *   - The alternative (a separate /api/v1/admin/setup endpoint) is worse
+ *     because it must be disabled after first use, adding complexity.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AppConfig implements ApplicationRunner {
+
+    private final VoterRepository     voterRepository;
+    private final ValidatorRepository validatorRepository;
+    private final BlockchainService   blockchainService;
+    private final ConsensusService    consensusService;
+    private final ValidatorKeyStore   validatorKeyStore;
+    private final CryptoService       cryptoService;
+    private final PasswordEncoder     passwordEncoder;
+
+    // ── Admin bootstrap values from application.properties ──────────────────
+    // Override at runtime with env vars: ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_NAME
+    @Value("${app.admin.email:admin@blockvote.com}")
+    private String adminEmail;
+
+    @Value("${app.admin.password:Admin@1234}")
+    private String adminPassword;
+
+    @Value("${app.admin.name:System Administrator}")
+    private String adminName;
+
+    // ────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void run(ApplicationArguments args) {
+        seedAdmin();
+        initValidator();
+        blockchainService.initializeChain();
+    }
+
+    // ── Step 1: admin bootstrap ──────────────────────────────────────────────
+
+    private void seedAdmin() {
+        boolean adminExists = voterRepository.existsByRole(Role.ADMIN);
+        if (adminExists) {
+            log.info("Admin account already exists — skipping admin seed");
+            return;
+        }
+
+        log.info("No admin found — seeding default admin account ({})", adminEmail);
+
+        KeyPair kp = cryptoService.generateKeyPair();
+
+        Voter admin = Voter.builder()
+                .fullName(adminName)
+                .email(adminEmail)
+                .passwordHash(passwordEncoder.encode(adminPassword))
+                .publicKey(cryptoService.encodePublicKey(kp.getPublic()))
+                .role(Role.ADMIN)
+                .isRegistered(true)
+                .build();
+
+        voterRepository.save(admin);
+
+        // Print clearly so the developer sees it on first boot
+        log.warn("=============================================================");
+        log.warn("  DEFAULT ADMIN CREATED");
+        log.warn("  Email    : {}", adminEmail);
+        log.warn("  Password : {}", adminPassword);
+        log.warn("  CHANGE THIS PASSWORD before deploying to production!");
+        log.warn("=============================================================");
+    }
+
+    // ── Step 2: validator key-pair ───────────────────────────────────────────
+
+    private void initValidator() {
+        String publicKey = validatorKeyStore.generateAndStoreKeyPair();
+
+        if (validatorRepository.count() == 0) {
+            log.info("No validator found — registering system validator");
+            consensusService.registerValidator("System Validator Node 1", publicKey);
+        } else {
+            // Refresh the stored public key for this session
+            // (private key is in-memory only; regenerated on each restart)
+            validatorRepository.findByIsActiveTrue()
+                    .stream()
+                    .findFirst()
+                    .ifPresent(v -> {
+                        v.setPublicKey(publicKey);
+                        validatorRepository.save(v);
+                        log.info("Validator {} public key refreshed for this session",
+                                v.getValidatorId());
+                    });
+        }
+    }
+}

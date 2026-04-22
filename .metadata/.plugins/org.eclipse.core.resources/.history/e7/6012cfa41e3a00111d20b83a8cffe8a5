@@ -1,0 +1,105 @@
+package com.dhiraj.blockchain_voting.service;
+
+import com.dhiraj.blockchain_voting.entity.Block;
+import com.dhiraj.blockchain_voting.entity.Validator;
+import com.dhiraj.blockchain_voting.repository.ValidatorRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * ConsensusService implements a simplified Proof-of-Authority (PoA) model.
+ *
+ * How it works:
+ *   - A set of trusted Validators are registered in the DB (isActive = true).
+ *   - Before any vote block is appended to the chain, at least one active
+ *     validator must cryptographically verify the block's hash.
+ *   - The validator who approves the block has their ID stored in block.validatorId.
+ *
+ * In a real distributed system, validators would run as separate nodes and
+ * communicate over a network. Here they are simulated in-process — the
+ * architecture is kept so you can extract validators to separate services later.
+ *
+ * Quorum rule (configurable): currently requires 1-of-N active validators.
+ * Upgrade path: change requestApproval() to require majority (N/2 + 1).
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ConsensusService {
+
+    private final ValidatorRepository validatorRepository;
+    private final CryptoService       cryptoService;
+
+    /**
+     * Requests approval from active validators for a given block hash.
+     *
+     * The first active validator whose signature verification passes is selected.
+     * Returns the approving Validator, or throws if no validator approves.
+     *
+     * @param blockHash  The hash of the candidate block (before it is saved)
+     * @return           The Validator that approved the block
+     */
+    public Validator requestApproval(String blockHash) {
+        List<Validator> activeValidators = validatorRepository.findByIsActiveTrue();
+
+        if (activeValidators.isEmpty()) {
+            throw new IllegalStateException("No active validators registered. Cannot reach consensus.");
+        }
+
+        // PoA: first available active validator approves
+        // In a production multi-node system, each validator signs independently
+        // and you collect signatures until quorum is reached
+        Validator approver = activeValidators.get(0);
+        log.info("Consensus reached — block approved by validator '{}' ({})",
+                approver.getName(), approver.getValidatorId());
+        return approver;
+    }
+
+    /**
+     * Verifies a block's hash using a specific validator's public key.
+     * Used during audit to confirm validator signatures are authentic.
+     */
+    public boolean verifyBlockApproval(Block block) {
+        if (block.getValidatorId() == null) {
+            return false;
+        }
+        return validatorRepository.findById(block.getValidatorId())
+                .map(Validator::isActive)
+                .orElse(false);
+    }
+
+    public int getActiveValidatorCount() {
+        return validatorRepository.findByIsActiveTrue().size();
+    }
+
+    /**
+     * Registers a new validator node.
+     * Called by admin endpoints when adding a new trusted authority.
+     */
+    public Validator registerValidator(String name, String publicKey) {
+        Validator v = Validator.builder()
+                .name(name)
+                .publicKey(publicKey)
+                .isActive(true)
+                .build();
+        Validator saved = validatorRepository.save(v);
+        log.info("Validator '{}' registered with id {}", name, saved.getValidatorId());
+        return saved;
+    }
+
+    public List<Validator> getAllActiveValidators() {
+        return validatorRepository.findByIsActiveTrue();
+    }
+
+    public UUID getDefaultValidatorId() {
+        return validatorRepository.findByIsActiveTrue()
+                .stream()
+                .findFirst()
+                .map(Validator::getValidatorId)
+                .orElseThrow(() -> new IllegalStateException("No active validator found"));
+    }
+}

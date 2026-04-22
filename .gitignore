@@ -1,0 +1,127 @@
+# ===============================
+# Compiled output
+# ===============================
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+
+# ===============================
+# Maven
+# ===============================
+.mvn/wrapper/maven-wrapper.jar
+!.mvn/wrapper/maven-wrapper.properties
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+dependency-reduced-pom.xml
+buildNumber.properties
+
+# ===============================
+# Spring Boot
+# ===============================
+spring-shell.log
+*.log
+logs/
+
+# ===============================
+# Application secrets — NEVER commit these
+# ===============================
+application-prod.properties
+application-prod.yml
+application-staging.properties
+application-staging.yml
+application-local.properties
+application-local.yml
+*.env
+.env
+.env.*
+secrets.properties
+
+# ===============================
+# IntelliJ IDEA
+# ===============================
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+.idea_modules/
+
+# ===============================
+# Eclipse / STS
+# ===============================
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+bin/
+
+# ===============================
+# VS Code
+# ===============================
+.vscode/
+*.code-workspace
+
+# ===============================
+# NetBeans
+# ===============================
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+# ===============================
+# macOS
+# ===============================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# ===============================
+# Windows
+# ===============================
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ===============================
+# Linux
+# ===============================
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ===============================
+# Docker
+# ===============================
+docker-compose.override.yml
+
+# ===============================
+# Test output
+# ===============================
+/test-output/
+*.exec
+surefire-reports/
+failsafe-reports/
+
+# ===============================
+# JVM crash logs
+# ===============================
+hs_err_pid*
+replay_pid*

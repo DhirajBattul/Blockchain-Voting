@@ -1,0 +1,5 @@
+package com.dhiraj.blockchain_voting.service;
+
+public class ConsensusService {
+
+}

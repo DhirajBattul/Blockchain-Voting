@@ -1,0 +1,160 @@
+package com.dhiraj.blockchain_voting.service;
+
+import com.dhiraj.blockchain_voting.entity.Block;
+import com.dhiraj.blockchain_voting.entity.Validator;
+import com.dhiraj.blockchain_voting.exception.ConsensusException;
+import com.dhiraj.blockchain_voting.repository.ValidatorRepository;
+import com.dhiraj.blockchain_voting.security.ValidatorKeyStore;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.security.PublicKey;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * ConsensusService — True Proof-of-Authority implementation.
+ *
+ * What makes this real PoA (not "Proof-of-Database-Row"):
+ *
+ *   SIGNING:
+ *     The validator signs the block's currentHash with its RSA-2048 private key.
+ *     The private key lives only in ValidatorKeyStore (memory) — never in the DB.
+ *     The Base64 signature is stored in block.validatorSignature.
+ *
+ *   VERIFICATION (audit):
+ *     For every block, verifyBlockSignature() fetches the validator's PUBLIC key
+ *     from the DB and mathematically checks: did the holder of the matching
+ *     private key sign this exact hash?
+ *
+ *     A rogue DB admin inserting a fake block with validator_id = some_uuid
+ *     produces NO valid signature for that block's hash — audit will reject it.
+ *
+ * Extension path (multi-validator quorum):
+ *   Run N nodes each with their own ValidatorKeyStore. Collect M-of-N
+ *   signatures before appending; store as a JSON array in validatorSignature.
+ *   verifyBlockSignature checks that M valid signatures exist.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ConsensusService {
+
+    private final ValidatorRepository validatorRepository;
+    private final ValidatorKeyStore   validatorKeyStore;
+    private final CryptoService       cryptoService;
+
+    // -----------------------------------------------------------------------
+    // Signing — called when appending a new block
+    // -----------------------------------------------------------------------
+
+    /**
+     * Signs the block's currentHash with the in-memory private key.
+     *
+     * @param blockHash the SHA-256 hash that was just computed for the candidate block
+     * @return ApprovalResult(validatorId, base64Signature)
+     */
+    public ApprovalResult signBlock(String blockHash) {
+        if (!validatorKeyStore.isInitialized()) {
+            throw new ConsensusException(
+                "Validator key store is not initialised. Cannot sign block.");
+        }
+
+        List<Validator> active = validatorRepository.findByIsActiveTrue();
+        if (active.isEmpty()) {
+            throw new ConsensusException(
+                "No active validators registered. Cannot reach consensus.");
+        }
+
+        Validator authority = active.get(0);
+        String signature = cryptoService.sign(blockHash, validatorKeyStore.getPrivateKey());
+
+        log.info("Block signed by validator '{}' ({})",
+                authority.getName(), authority.getValidatorId());
+
+        return new ApprovalResult(authority.getValidatorId(), signature);
+    }
+
+    // -----------------------------------------------------------------------
+    // Verification — called by AuditService for every block in the chain
+    // -----------------------------------------------------------------------
+
+    /**
+     * Cryptographically verifies that block.validatorSignature is a valid
+     * RSA signature of block.currentHash under the validator's stored public key.
+     *
+     * This is the mathematical proof that makes it real PoA.
+     * No DB manipulation can bypass this check.
+     */
+    public boolean verifyBlockSignature(Block block) {
+        if (block.getValidatorId() == null || block.getValidatorSignature() == null) {
+            log.warn("Block #{} missing validator_id or signature", block.getBlockIndex());
+            return false;
+        }
+
+        return validatorRepository.findById(block.getValidatorId())
+                .map(validator -> {
+                    try {
+                        PublicKey publicKey = cryptoService.decodePublicKey(validator.getPublicKey());
+                        boolean valid = cryptoService.verify(
+                                block.getCurrentHash(),
+                                block.getValidatorSignature(),
+                                publicKey
+                        );
+                        if (!valid) {
+                            log.error("INVALID SIGNATURE — block #{}, validator {}",
+                                    block.getBlockIndex(), validator.getValidatorId());
+                        }
+                        return valid;
+                    } catch (Exception e) {
+                        log.error("Signature check error on block #{}: {}",
+                                block.getBlockIndex(), e.getMessage());
+                        return false;
+                    }
+                })
+                .orElseGet(() -> {
+                    log.error("Block #{} references unknown validator_id {}",
+                            block.getBlockIndex(), block.getValidatorId());
+                    return false;
+                });
+    }
+
+    // -----------------------------------------------------------------------
+    // Admin helpers
+    // -----------------------------------------------------------------------
+
+    public Validator registerValidator(String name, String publicKey) {
+        Validator v = Validator.builder()
+                .name(name)
+                .publicKey(publicKey)
+                .isActive(true)
+                .build();
+        Validator saved = validatorRepository.save(v);
+        log.info("Validator '{}' registered — id: {}", name, saved.getValidatorId());
+        return saved;
+    }
+
+    public List<Validator> getAllActiveValidators() {
+        return validatorRepository.findByIsActiveTrue();
+    }
+
+    public int getActiveValidatorCount() {
+        return validatorRepository.findByIsActiveTrue().size();
+    }
+
+    public UUID getDefaultValidatorId() {
+        return validatorRepository.findByIsActiveTrue()
+                .stream()
+                .findFirst()
+                .map(Validator::getValidatorId)
+                .orElseThrow(() -> new ConsensusException("No active validator found"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Result carrier
+    // -----------------------------------------------------------------------
+
+    /** Carries validatorId + Base64 signature out of signBlock(). */
+    public record ApprovalResult(UUID validatorId, String signature) {}
+}

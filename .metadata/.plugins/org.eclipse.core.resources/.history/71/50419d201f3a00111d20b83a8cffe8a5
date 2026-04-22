@@ -1,0 +1,191 @@
+package com.dhiraj.blockchain_voting.service;
+
+import com.dhiraj.blockchain_voting.entity.Block;
+import com.dhiraj.blockchain_voting.repository.BlockRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * BlockchainService manages the core chain: genesis block creation,
+ * appending new vote blocks, proof-of-work mining, and full chain validation.
+ *
+ * Chain invariant:
+ *   For every block B at index i > 0:
+ *     B.previousHash == chain[i-1].currentHash
+ *     B.currentHash  == sha256(B.blockIndex + B.previousHash + B.voteData + B.timestamp + B.nonce)
+ *     B.currentHash starts with `difficulty` leading zeros
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class BlockchainService {
+
+    private final BlockRepository blockRepository;
+    private final CryptoService   cryptoService;
+
+    @Value("${app.blockchain.mining-difficulty:2}")
+    private int miningDifficulty;
+
+    // The genesis block's previous hash is always this sentinel
+    public static final String GENESIS_PREV_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    // -----------------------------------------------------------------------
+    // Initialisation
+    // -----------------------------------------------------------------------
+
+    /**
+     * Creates the genesis block if the chain is empty.
+     * Called once at application startup via ApplicationRunner in AppConfig.
+     */
+    @Transactional
+    public void initializeChain() {
+        if (blockRepository.count() == 0) {
+            log.info("Chain is empty — creating genesis block");
+            Block genesis = Block.builder()
+                    .blockIndex(0L)
+                    .previousHash(GENESIS_PREV_HASH)
+                    .voteData("GENESIS")
+                    .createdAt(LocalDateTime.now())
+                    .build();
+            genesis.setCurrentHash(computeAndMineHash(genesis));
+            blockRepository.save(genesis);
+            log.info("Genesis block saved. Hash: {}", genesis.getCurrentHash());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Appending
+    // -----------------------------------------------------------------------
+
+    /**
+     * Creates a new block wrapping the serialised vote data, mines it,
+     * and persists it to the chain.
+     *
+     * @param voteDataJson  JSON string of the vote (voterId, electionId, candidateId, signature, timestamp)
+     * @param validatorId   UUID of the validator that approved this block
+     * @return              The newly appended, persisted Block
+     */
+    @Transactional
+    public Block appendBlock(String voteDataJson, UUID validatorId) {
+        Block latest = getLatestBlock();
+
+        Block newBlock = Block.builder()
+                .blockIndex(latest.getBlockIndex() + 1)
+                .previousHash(latest.getCurrentHash())
+                .voteData(voteDataJson)
+                .validatorId(validatorId)
+                .createdAt(LocalDateTime.now())
+                .build();
+
+        newBlock.setCurrentHash(computeAndMineHash(newBlock));
+
+        Block saved = blockRepository.save(newBlock);
+        log.info("Block #{} appended. Hash: {}", saved.getBlockIndex(), saved.getCurrentHash());
+        return saved;
+    }
+
+    // -----------------------------------------------------------------------
+    // Chain validation (audit)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Traverses the entire chain and verifies two things per block:
+     *   1. The stored currentHash matches the freshly recomputed hash
+     *   2. The previousHash matches the preceding block's currentHash
+     *
+     * @return true if the chain is completely intact, false if any block is tampered
+     */
+    @Transactional(readOnly = true)
+    public boolean validateChain() {
+        List<Block> chain = blockRepository.findAllByOrderByBlockIndexAsc();
+
+        if (chain.isEmpty()) {
+            log.warn("Chain is empty — nothing to validate");
+            return false;
+        }
+
+        for (int i = 0; i < chain.size(); i++) {
+            Block current = chain.get(i);
+
+            // Recompute hash and compare
+            String recomputed = computeHash(current);
+            if (!recomputed.equals(current.getCurrentHash())) {
+                log.error("CHAIN BROKEN at block #{}: hash mismatch. Stored={} Computed={}",
+                        current.getBlockIndex(), current.getCurrentHash(), recomputed);
+                return false;
+            }
+
+            // Verify the previousHash link (skip genesis)
+            if (i > 0) {
+                Block previous = chain.get(i - 1);
+                if (!current.getPreviousHash().equals(previous.getCurrentHash())) {
+                    log.error("CHAIN BROKEN at block #{}: previousHash mismatch", current.getBlockIndex());
+                    return false;
+                }
+            }
+        }
+
+        log.info("Chain validation passed — {} blocks verified", chain.size());
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Queries
+    // -----------------------------------------------------------------------
+
+    public Block getLatestBlock() {
+        return blockRepository.findLatestBlock()
+                .orElseThrow(() -> new IllegalStateException("Chain is not initialised — genesis block missing"));
+    }
+
+    public List<Block> getFullChain() {
+        return blockRepository.findAllByOrderByBlockIndexAsc();
+    }
+
+    public long getChainLength() {
+        return blockRepository.count();
+    }
+
+    // -----------------------------------------------------------------------
+    // Hashing + Mining
+    // -----------------------------------------------------------------------
+
+    /**
+     * Computes the SHA-256 hash for a block's content fields.
+     * Input = blockIndex + previousHash + voteData + timestamp + nonce
+     * All concatenated with "|" to avoid field boundary ambiguity.
+     */
+    public String computeHash(Block block) {
+        String input = block.getBlockIndex()
+                + "|" + block.getPreviousHash()
+                + "|" + block.getVoteData()
+                + "|" + block.getCreatedAt().toString()
+                + "|" + block.getNonce();
+        return cryptoService.sha256(input);
+    }
+
+    /**
+     * Proof-of-work: increment nonce until the hash starts with `miningDifficulty` leading zeros.
+     * Difficulty=2 means hash must start with "00" — fast for dev, adjustable for prod.
+     */
+    private String computeAndMineHash(Block block) {
+        String target = "0".repeat(miningDifficulty);
+        String hash;
+        long nonce = 0;
+
+        do {
+            block.setNonce(nonce++);
+            hash = computeHash(block);
+        } while (!hash.startsWith(target));
+
+        log.debug("Block #{} mined after {} iterations. Hash: {}", block.getBlockIndex(), nonce, hash);
+        return hash;
+    }
+}
