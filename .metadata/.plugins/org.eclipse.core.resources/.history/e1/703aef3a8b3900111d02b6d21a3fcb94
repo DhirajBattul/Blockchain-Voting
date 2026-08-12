@@ -1,5 +1,0 @@
-package com.dhiraj.blockchain_voting.Enum;
-
-public enum ElectionStatus {
-
-}

@@ -1,5 +1,0 @@
-package com.dhiraj.blockchain_voting.entity;
-
-public class Block {
-
-}
