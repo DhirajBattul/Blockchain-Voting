@@ -3,10 +3,10 @@ package com.dhiraj.blockchain_voting.controller;
 import com.dhiraj.blockchain_voting.dto.request.CreateElectionRequest;
 import com.dhiraj.blockchain_voting.dto.response.ApiResponse;
 import com.dhiraj.blockchain_voting.dto.response.ElectionResponse;
+import com.dhiraj.blockchain_voting.dto.response.PagedResponse;
 import com.dhiraj.blockchain_voting.dto.response.TallyResponse;
 import com.dhiraj.blockchain_voting.service.ElectionService;
 import com.dhiraj.blockchain_voting.service.TallyService;
-
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,60 +23,59 @@ import java.util.UUID;
 public class ElectionController {
 
     private final ElectionService electionService;
-    private final TallyService tallyService;
+    private final TallyService    tallyService;
 
-    /** GET /api/v1/elections — public, returns all elections */
+    // ── Public read endpoints ────────────────────────────────────────────────
+
+    /**
+     * GET /api/v1/elections?page=0&size=10
+     * Paginated — newest elections first.
+     * Frontend elections list page uses this with infinite scroll or page buttons.
+     */
     @GetMapping
-    public ResponseEntity<ApiResponse<List<ElectionResponse>>> getAllElections() {
-        return ResponseEntity.ok(ApiResponse.ok(electionService.getAllElections()));
+    public ResponseEntity<ApiResponse<PagedResponse<ElectionResponse>>> getAllElections(
+            @RequestParam(defaultValue = "0")  int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                electionService.getAllElectionsPaged(page, size)));
     }
 
-    /** GET /api/v1/elections/active — public */
     @GetMapping("/active")
     public ResponseEntity<ApiResponse<List<ElectionResponse>>> getActiveElections() {
         return ResponseEntity.ok(ApiResponse.ok(electionService.getActiveElections()));
     }
 
-    /** GET /api/v1/elections/{id} — public */
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<ElectionResponse>> getElection(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.ok(electionService.getElection(id)));
     }
-    
-    
+
     /**
      * GET /api/v1/elections/{id}/results
-     * Public — no token required.
-     *
-     * Convenience alias for GET /api/v1/audit/tally/{id}.
-     * Returns the blockchain-verified tally for this election:
-     *   - Winner declaration (or tie)
-     *   - Ranked candidate list with vote counts + percentages
-     *   - Chain validity flag
-     *   - Tamper detection (blockchain count vs DB count per candidate)
+     * Public — only works when election is CLOSED or TALLIED.
+     * Returns 400 for DRAFT or ACTIVE elections (backend enforces this in TallyService).
      */
     @GetMapping("/{id}/results")
     public ResponseEntity<ApiResponse<TallyResponse>> getElectionResults(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.ok(tallyService.computeTally(id)));
     }
 
-    /** POST /api/v1/elections — ADMIN only */
+    // ── Admin: election lifecycle ────────────────────────────────────────────
+
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<ElectionResponse>> createElection(
             @Valid @RequestBody CreateElectionRequest request) {
-        ElectionResponse response = electionService.createElection(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(response));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(electionService.createElection(request)));
     }
 
-    /** PUT /api/v1/elections/{id}/activate — ADMIN only */
     @PutMapping("/{id}/activate")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<ElectionResponse>> activateElection(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.ok(electionService.activateElection(id)));
     }
 
-    /** PUT /api/v1/elections/{id}/close — ADMIN only */
     @PutMapping("/{id}/close")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<ElectionResponse>> closeElection(@PathVariable UUID id) {

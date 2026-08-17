@@ -38,6 +38,7 @@ public class SecurityConfig {
                     "/api/v1/auth/**",
                     "/api/v1/audit/verify",
                     "/api/v1/elections",
+                    "/api/v1/elections/active",
                     "/api/v1/elections/{id}",
                     "/api/v1/elections/{id}/results" 
                 ).permitAll()

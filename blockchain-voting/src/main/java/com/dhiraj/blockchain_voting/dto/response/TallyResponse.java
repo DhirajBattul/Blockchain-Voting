@@ -58,6 +58,7 @@ public class TallyResponse {
         private UUID   candidateId;
         private String name;
         private String party;
+        private String description;
         private int    rank;
 
         /** Authoritative count — derived from blockchain traversal */

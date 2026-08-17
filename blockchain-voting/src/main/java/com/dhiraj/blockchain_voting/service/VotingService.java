@@ -44,6 +44,7 @@ public class VotingService {
     private final VoteRepository             voteRepository;
     private final VoterEligibilityRepository eligibilityRepository;
     private final BlockchainService          blockchainService;
+    private final AuditService               auditService;
     private final CryptoService              cryptoService;
     private final ObjectMapper               objectMapper;
 
@@ -137,6 +138,7 @@ public class VotingService {
         election.setTotalVotes(election.getTotalVotes() + 1);
         electionRepository.save(election);
 
+        auditService.invalidateCache();
         log.info("Vote cast: voter={} election='{}' candidate='{}' block=#{}",
                 voter.getEmail(), election.getTitle(),
                 candidate.getName(), block.getBlockIndex());

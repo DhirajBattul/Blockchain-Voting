@@ -26,9 +26,20 @@ public class AuditResponse {
         private Long          blockIndex;
         private String        currentHash;
         private String        previousHash;
-        private Long          nonce;
+        
         private UUID          validatorId;
         private LocalDateTime createdAt;
         private boolean       hashValid;
+        
+        /**
+         * Sanitized voteData JSON — for the public audit explorer.
+         * voterId and digitalSignature are stripped before sending.
+         * Only electionId, candidateId, voteId, timestamp are shown.
+         * Genesis block shows "GENESIS".
+         *
+         * This gives transparency (what was voted, when) without
+         * revealing who voted (privacy).
+         */
+        private String        voteData;
     }
 }

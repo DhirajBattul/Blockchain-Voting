@@ -172,6 +172,7 @@ public class TallyService {
                             .candidateId(candidate.getCandidateId())
                             .name(candidate.getName())
                             .party(candidate.getParty())
+                            .description(candidate.getDescription())
                             .blockchainVoteCount(chainCount)
                             .dbVoteCount(dbCount)
                             .countVerified(chainCount == dbCount)

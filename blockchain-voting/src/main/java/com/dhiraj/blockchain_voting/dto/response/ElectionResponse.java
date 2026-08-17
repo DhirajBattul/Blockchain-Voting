@@ -18,6 +18,8 @@ public class ElectionResponse {
     private LocalDateTime  endTime;
     private ElectionStatus status;
     private int            totalVotes;
+    private UUID          createdBy;
+    private LocalDateTime createdAt;
     private List<CandidateResponse> candidates;
 
     @Data
