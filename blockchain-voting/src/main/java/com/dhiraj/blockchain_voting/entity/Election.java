@@ -10,7 +10,13 @@ import java.util.List;
 import java.util.UUID;
 
 @Entity
-@Table(name = "elections")
+@Table(
+	    name = "elections",
+	    indexes = {
+	        @Index(name = "idx_elections_status",     columnList = "status"),
+	        @Index(name = "idx_elections_created_at", columnList = "created_at")
+	    }
+	)
 @Getter @Setter
 @NoArgsConstructor @AllArgsConstructor
 @Builder
@@ -54,12 +60,26 @@ public class Election {
     private List<Candidate> candidates = new ArrayList<>();
 
     /**
-     * Status is the sole gate — admin controls the lifecycle explicitly
-     * via activate/close endpoints.
-     * startTime and endTime are informational (shown on the UI) but are
-     * NOT enforced by the application.
+     * Fix #6: Enforces BOTH the admin lifecycle status AND the declared time window.
+     *
+     * An election is active for voting only when:
+     *   1. Admin has set status = ACTIVE (explicit lifecycle control)
+     *   2. Current time is within [startTime, endTime]
+     *
+     * Why both?
+     *   Status alone: admin must remember to close elections — can be forgotten.
+     *   Time alone: admin cannot open an election early or extend it.
+     *   Both: admin controls lifecycle; time window prevents voting outside declared hours.
+     *
+     * Impact on admin workflow:
+     *   - Admin activates before startTime → voters cannot vote until startTime arrives
+     *   - endTime passes → voting stops automatically even if admin forgets to close
+     *   - Admin can still close early by setting status=CLOSED explicitly
      */
     public boolean isActive() {
-        return status == ElectionStatus.ACTIVE;
+        LocalDateTime now = LocalDateTime.now();
+        return status == ElectionStatus.ACTIVE
+                && now.isAfter(startTime)
+                && now.isBefore(endTime);
     }
 }

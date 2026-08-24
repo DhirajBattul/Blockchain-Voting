@@ -1,162 +1,91 @@
-# ==============================================================================
-# SECRETS, PRIVATE KEYS & LOCAL CONFIGURATION
-# ==============================================================================
-
-# Spring Boot local configuration containing secrets
-**/src/main/resources/application-local.properties
-**/src/main/resources/application-*.local.properties
-
-# Local environment files
+# ═══════════════════════════════════════════════════════════════════════
+# Secrets — NEVER commit these, in either backend or frontend
+# ═══════════════════════════════════════════════════════════════════════
+**/application-local.properties
+**/application-*.properties
+!**/application.properties
+!**/application-*.properties.example
 .env
 .env.*
 !.env.example
-
-# Optional: environment-specific files if they contain secrets
-# Uncomment only if your dev/prod files contain credentials
-# **/src/main/resources/application-dev.properties
-# **/src/main/resources/application-prod.properties
-
-# Private keys / certificates / keystores
 *.pem
 *.key
-*.pkcs8
-*.cer
-*.crt
-*.der
-*.pfx
 *.p12
 *.jks
-*.keystore
 
-# ==============================================================================
-# OPERATING SYSTEM FILES
-# ==============================================================================
-
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
-Icon?
-
-# Windows
-Thumbs.db
-Thumbs.db:encryptable
-ehthumbs.db
-ehthumbs_vista.db
-[Nn]esktop.ini
-
-# Linux
-*~
-
-# ==============================================================================
-# JAVA / MAVEN / SPRING BOOT
-# ==============================================================================
-
-# Compiled files
+# ═══════════════════════════════════════════════════════════════════════
+# Backend — Java / Maven / Spring Boot
+# ═══════════════════════════════════════════════════════════════════════
+blockchain-voting/target/
+blockchain-voting/.mvn/wrapper/maven-wrapper.jar
+!blockchain-voting/**/src/main/**/target/
+!blockchain-voting/**/src/test/**/target/
 *.class
+*.jar
 *.war
-*.ear
-*.nar
+HELP.md
 
-# Maven build output
-**/target/
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
 
-# Maven generated files
-pom.xml.tag
-pom.xml.releaseBackup
-pom.xml.versionsBackup
-pom.xml.next
-release.properties
-dependency-reduced-pom.xml
-buildNumber.properties
-.mvn/timing.properties
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
 
-# Maven wrapper downloaded JAR
-.mvn/wrapper/maven-wrapper.jar
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!blockchain-voting/**/src/main/**/build/
+!blockchain-voting/**/src/test/**/build/
 
-# ==============================================================================
-# FRONTEND - NODE / VITE / REACT
-# ==============================================================================
+# ═══════════════════════════════════════════════════════════════════════
+# Frontend — Node / Vite / React / TypeScript
+# ═══════════════════════════════════════════════════════════════════════
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/*.local
+frontend/coverage/
 
-**/node_modules/
+# Vite
+frontend/.vite/
 
+# TypeScript build info
+*.tsbuildinfo
+
+# npm / pnpm / yarn logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Build output
-**/dist/
-**/dist-ssr/
-**/build/
+# ═══════════════════════════════════════════════════════════════════════
+# Editors / OS
+# ═══════════════════════════════════════════════════════════════════════
 
-# TypeScript
-*.tsbuildinfo
-
-# Vite
-.vite/
-
-# Other build/cache output
-.output/
-coverage/
-.nyc_output/
-
-# ==============================================================================
-# IDE / EDITOR FILES
-# ==============================================================================
-
-# IntelliJ IDEA
-.idea/
-*.iml
-*.iws
-*.ipr
-out/
-
-# VS Code
+### VS Code ###
 .vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
 !.vscode/extensions.json
-*.code-workspace
 
-# Eclipse
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings/
-.springBeans
-.metadata/
-*.lock
+### macOS ###
+.DS_Store
 
-# NetBeans
-**/nbproject/private/
-**/nbbuild/
-**/nbdist/
-**/nbactions.xml
-**/nb-configuration.xml
+### Windows ###
+Thumbs.db
+Desktop.ini
 
-# ==============================================================================
-# DATABASE / LOCAL DATA
-# ==============================================================================
-
-# File-based H2 / local databases
-*.db
-*.mv.db
-*.trace.db
-
-# ==============================================================================
-# LOGS / TEMP FILES
-# ==============================================================================
-
-*.log
-logs/
-
-*.tmp
-*.temp
-*.swp
-*.swo
-is this better or yours?
+### Linux ###
+*~

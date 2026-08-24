@@ -8,12 +8,16 @@ import java.util.UUID;
 
 @Entity
 @Table(
-    name = "voter_eligibility",
-    uniqueConstraints = @UniqueConstraint(
-        name = "uq_voter_election",
-        columnNames = {"voter_id", "election_id"}
-    )
-)
+	    name = "voter_eligibility",
+	    uniqueConstraints = @UniqueConstraint(
+	        name = "uq_voter_election",
+	        columnNames = {"voter_id", "election_id"}
+	    ),
+	    indexes = {
+	        @Index(name = "idx_eligibility_voter_election", columnList = "voter_id, election_id"),
+	        @Index(name = "idx_eligibility_election_id",    columnList = "election_id")
+	    }
+	)
 @Getter @Setter
 @NoArgsConstructor @AllArgsConstructor
 @Builder

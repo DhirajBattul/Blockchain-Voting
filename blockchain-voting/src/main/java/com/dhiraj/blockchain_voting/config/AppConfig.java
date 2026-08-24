@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 
 import java.security.KeyPair;
 import java.util.List;
+import java.util.Set;
 
 /**
  * AppConfig bootstraps the application on every startup in this order:
@@ -44,6 +45,7 @@ import java.util.List;
  *   This eliminates the "cryptographic time bomb" where a restart would
  *   generate a new key pair and break verification of all existing blocks.
  */
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -60,17 +62,66 @@ public class AppConfig implements ApplicationRunner {
     @Value("${app.admin.email:admin@blockvote.com}")
     private String adminEmail;
 
-    @Value("${app.admin.password:Admin@1234}")
+    @Value("${app.admin.password:changeme}")
     private String adminPassword;
 
     @Value("${app.admin.name:System Administrator}")
     private String adminName;
 
+    @Value("${app.jwt.secret:changeme}")
+    private String jwtSecret;
+
+    @Value("${app.validator.encryption-key:changeme}")
+    private String validatorKey;
+
+    /**
+     * Placeholder values that signal misconfiguration.
+     * Application must not start with any of these.
+     */
+    private static final Set<String> UNSAFE_VALUES = Set.of(
+            "changeme", "changeme-replace-in-local-properties", "", "secret", "password"
+    );
+
     @Override
     public void run(ApplicationArguments args) {
+        validateSecrets();   // must be first — fail fast before any DB work
         seedAdmin();
         initValidator();
         blockchainService.initializeChain();
+    }
+
+    // ── Fix #2 / #17: Fail fast on placeholder secrets ─────────────────────
+
+    /**
+     * Validates that all required secrets have been properly configured.
+     *
+     * Rationale: A missing or default secret is a silent security hole.
+     * It is far better to fail loudly at startup than to run in production
+     * with a predictable admin password or a trivially-breakable JWT secret.
+     *
+     * In dev: set real values in application-local.properties (gitignored).
+     * In prod: set via environment variables (ADMIN_PASSWORD, JWT_SECRET, VALIDATOR_KEY).
+     */
+    private void validateSecrets() {
+        if (UNSAFE_VALUES.contains(adminPassword.trim())) {
+            throw new IllegalStateException(
+                "STARTUP FAILED: app.admin.password is a placeholder. " +
+                "Set ADMIN_PASSWORD env var or add a real value to application-local.properties."
+            );
+        }
+        if (UNSAFE_VALUES.contains(jwtSecret.trim()) || jwtSecret.length() < 32) {
+            throw new IllegalStateException(
+                "STARTUP FAILED: app.jwt.secret is missing or too short (minimum 32 characters). " +
+                "Set JWT_SECRET env var or add to application-local.properties."
+            );
+        }
+        if (UNSAFE_VALUES.contains(validatorKey.trim()) || validatorKey.length() != 64) {
+            throw new IllegalStateException(
+                "STARTUP FAILED: app.validator.encryption-key must be a 64-character hex string. " +
+                "Generate one with: openssl rand -hex 32"
+            );
+        }
+        log.info("Secret validation passed — all required secrets are configured.");
     }
 
     // ── Step 1: admin bootstrap ──────────────────────────────────────────────
@@ -81,10 +132,9 @@ public class AppConfig implements ApplicationRunner {
             return;
         }
 
-        log.info("No admin found — seeding default admin ({})", adminEmail);
+        log.info("No admin found — seeding admin account for email: {}", adminEmail);
 
         KeyPair kp = cryptoService.generateKeyPair();
-
         Voter admin = Voter.builder()
                 .fullName(adminName)
                 .email(adminEmail)
@@ -96,11 +146,12 @@ public class AppConfig implements ApplicationRunner {
 
         voterRepository.save(admin);
 
+        // Fix #1: NEVER log the actual password — only log the email
+        // The password is known to whoever configured ADMIN_PASSWORD
         log.warn("=============================================================");
         log.warn("  DEFAULT ADMIN CREATED");
         log.warn("  Email    : {}", adminEmail);
-        log.warn("  Password : {}", adminPassword);
-        log.warn("  CHANGE THIS PASSWORD before deploying to production!");
+        log.warn("  Password : [configured via ADMIN_PASSWORD — not logged]");
         log.warn("=============================================================");
     }
 
@@ -110,38 +161,24 @@ public class AppConfig implements ApplicationRunner {
         List<Validator> validators = validatorRepository.findByIsActiveTrue();
 
         if (validators.isEmpty()) {
-            // ── FIRST BOOT: generate key pair and persist encrypted private key ──
-            log.info("No validator found — generating key pair for the first time");
-
+            log.info("No validator found — generating RSA key pair for the first time");
             ValidatorKeyStore.GeneratedKeys keys = validatorKeyStore.generateAndStore();
-
-            // Register validator: public key (plaintext) + encrypted private key
             consensusService.registerValidator(
                     "System Validator Node 1",
                     keys.encodedPublicKey(),
                     keys.encryptedPrivateKey()
             );
-
-            log.info("Validator registered. Private key encrypted and persisted.");
-            log.info("This key pair will be used for ALL future blocks — never overwritten.");
-
+            log.info("Validator registered. Private key AES-encrypted and persisted.");
+            log.info("This key pair will be reused on all future restarts — never overwritten.");
         } else {
-            // ── SUBSEQUENT RESTART: load and decrypt the existing key pair ──────
             Validator existing = validators.get(0);
-
             log.info("Validator found — loading existing key pair from storage (id: {})",
                     existing.getValidatorId());
-
-            // Decrypt the private key from DB using the AES key in properties
-            // The public key is loaded too so ValidatorKeyStore.publicKey is live
             validatorKeyStore.loadFromStorage(
                     existing.getPublicKey(),
                     existing.getEncryptedPrivateKey()
             );
-
-            // PUBLIC KEY IS NOT UPDATED — same key pair forever
-            // All blocks signed in previous sessions remain verifiable
-            log.info("Key pair loaded successfully. Chain integrity preserved.");
+            log.info("Key pair decrypted and loaded. Chain integrity preserved.");
         }
     }
 }

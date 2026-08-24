@@ -3,6 +3,7 @@ package com.dhiraj.blockchain_voting.controller;
 import com.dhiraj.blockchain_voting.dto.response.ApiResponse;
 import com.dhiraj.blockchain_voting.dto.response.VoterProfileResponse;
 import com.dhiraj.blockchain_voting.entity.Voter;
+import com.dhiraj.blockchain_voting.exception.AuthenticatedVoterNotFoundException;
 import com.dhiraj.blockchain_voting.repository.VoterRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -37,7 +38,7 @@ public class VoterController {
                 .getAuthentication().getName();
 
         Voter voter = voterRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Voter not found"));
+                .orElseThrow(AuthenticatedVoterNotFoundException::new);
 
         VoterProfileResponse profile = VoterProfileResponse.builder()
                 .voterId(voter.getVoterId())

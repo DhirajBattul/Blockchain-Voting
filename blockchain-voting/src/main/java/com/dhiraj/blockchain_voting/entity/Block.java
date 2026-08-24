@@ -7,7 +7,14 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "blocks")
+@Table(
+	    name = "blocks",
+	    indexes = {
+	        @Index(name = "idx_blocks_block_index",  columnList = "block_index", unique = true),
+	        @Index(name = "idx_blocks_validator_id", columnList = "validator_id"),
+	        @Index(name = "idx_blocks_created_at",   columnList = "created_at")
+	    }
+	)
 @Getter @Setter
 @NoArgsConstructor @AllArgsConstructor
 @Builder
@@ -19,7 +26,7 @@ public class Block {
     private UUID blockId;
 
     // Sequential position in the chain (genesis = 0)
-    @Column(name = "block_index", nullable = false)
+    @Column(name = "block_index", nullable = false, unique=true)
     private Long blockIndex;
 
     // Hash of the previous block — this is what chains them together

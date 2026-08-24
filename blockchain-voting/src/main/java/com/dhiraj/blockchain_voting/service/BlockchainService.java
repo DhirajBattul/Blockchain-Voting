@@ -32,6 +32,29 @@ import java.util.UUID;
  *   - You cannot insert a fake block and set validator_id to anything
  *     (audit verifies the signature, not just the FK)
  */
+
+/**
+ * Fix #4: appendBlock() is now synchronized.
+ *
+ * The race condition without synchronization:
+ *   Thread A: getLatestBlock() → sees block #15
+ *   Thread B: getLatestBlock() → sees block #15 (same read)
+ *   Thread A: creates block #16, saves → success
+ *   Thread B: creates block #16, saves → DB unique constraint violation on block_index
+ *
+ * With synchronization:
+ *   Thread A: enters synchronized, gets #15, creates #16, saves, exits
+ *   Thread B: waits for A to finish, enters synchronized, gets #16, creates #17, saves
+ *
+ * The synchronized keyword here is on the JVM-level monitor of the bean instance.
+ * This is correct for a single-node deployment (which this project explicitly is).
+ * For multi-node deployment, replace with a distributed lock (Redis SETNX or
+ * a database-level advisory lock) before removing synchronized.
+ *
+ * The unique constraint on block.block_index (Block entity) acts as an additional
+ * DB-level safety net — if synchronized fails for any reason the DB rejects the
+ * duplicate index with a ConstraintViolationException.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -78,48 +101,41 @@ public class BlockchainService {
     }
 
     // -----------------------------------------------------------------------
-    // Appending a vote block
-    // -----------------------------------------------------------------------
-
+    // ── Appending ────────────────────────────────────────────────────────────
+    
     /**
-     * Seals a vote into a new block and appends it to the chain.
+     * Synchronized to serialize concurrent vote block creations.
      *
-     * Steps:
-     *   1. Fetch the current chain tip (latest block)
-     *   2. Build a candidate Block with index = tip.index + 1
-     *   3. Compute currentHash = SHA-256(index | prevHash | voteData | timestamp)
-     *   4. Ask ConsensusService to sign the hash → validator signs with private key
-     *   5. Store validatorId + signature on the block
-     *   6. Persist
+     * This method is called inside VotingService.castVote() which is @Transactional.
+     * The synchronized keyword prevents two concurrent transactions from both reading
+     * the same latest block and attempting to create the same next index.
      *
-     * @param voteDataJson  JSON of the sealed vote (never changes after this point)
-     * @return              The persisted Block
+     * Note: @Transactional + synchronized interact correctly here because the
+     * transaction is opened by VotingService before this method is called, and
+     * synchronized only blocks at the method entry point — the transaction wrapping
+     * both the vote persist and this block append is still atomic.
      */
-    @Transactional
-    public Block appendBlock(String voteDataJson) {
+    public synchronized Block appendBlock(String voteDataJson) {
         Block latest = getLatestBlock();
-
+ 
         Block candidate = Block.builder()
                 .blockIndex(latest.getBlockIndex() + 1)
                 .previousHash(latest.getCurrentHash())
                 .voteData(voteDataJson)
                 .createdAt(LocalDateTime.now())
                 .build();
-
-        // Step 3: deterministic hash — no nonce, no loop
+ 
         String hash = computeHash(candidate);
         candidate.setCurrentHash(hash);
-
-        // Step 4-5: validator signs the hash with its private key
+ 
         ConsensusService.ApprovalResult approval = consensusService.signBlock(hash);
         candidate.setValidatorId(approval.validatorId());
         candidate.setValidatorSignature(approval.signature());
-
+ 
         Block saved = blockRepository.save(candidate);
         log.info("Block #{} appended. Hash: {}", saved.getBlockIndex(), saved.getCurrentHash());
         return saved;
     }
-
     // -----------------------------------------------------------------------
     // Audit / chain validation
     // -----------------------------------------------------------------------

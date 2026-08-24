@@ -8,6 +8,7 @@ import com.dhiraj.blockchain_voting.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,25 +19,52 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * VotingService — orchestrates the full vote-casting pipeline.
+ * Fix #7 (corrected): Handles DataIntegrityViolationException from the votes
+ *   unique constraint (uq_vote_voter_election) as a DuplicateVoteException.
+ *   This catches the race condition where two concurrent requests both pass
+ *   the pessimistic-lock eligibility check and both attempt to insert a vote
+ *   row — the DB rejects the second one and we convert that DB error into a
+ *   clean 409 response.
  *
- * Gate order:
- *   1. Resolve voter from JWT
- *   2. Validate election exists and is ACTIVE
- *   3. Validate candidate belongs to this election
- *   4. Duplicate vote check — pessimistic lock on VoterEligibility row
- *      (row created lazily on first attempt — any registered voter can vote)
- *   5. RSA digital signature verification
- *   6. Persist Vote + seal into Block (validator signs via ConsensusService)
+ *   Two bugs in the original version of this fix, now corrected:
  *
- * NOTE: No enrollment gate — any registered voter can vote in any active
- * election. Enrollment feature can be added later by introducing an
- * isEnrolled flag and replacing the orElseGet below with an orElseThrow.
+ *   1. The try/catch was wrapped around the OUTER @Transactional method
+ *      (castVote), catching around a call to doCastVote(). With Spring's
+ *      proxy-based transaction management, the commit (and therefore the
+ *      flush that would actually trigger the unique-constraint check) runs
+ *      in the TransactionInterceptor AFTER castVote()'s method body has
+ *      already returned — i.e. outside the try/catch entirely. Since
+ *      voteRepository.save() only queues the INSERT, the constraint
+ *      violation could be thrown at commit time and escape uncaught,
+ *      surfacing as a raw 500 instead of a clean 409.
+ *      Fix: call voteRepository.saveAndFlush(vote) so the INSERT — and any
+ *      constraint violation — happens synchronously, inside the try/catch
+ *      that surrounds it, before the method returns.
+ *
+ *   2. The catch was too broad: DataIntegrityViolationException is thrown
+ *      for ANY constraint violation (FK violation, NOT NULL, etc.), not
+ *      just a duplicate vote. Blindly converting all of them to
+ *      DuplicateVoteException could tell a voter "you already voted" when
+ *      the real cause was unrelated bad data.
+ *      Fix: only convert to DuplicateVoteException when the violated
+ *      constraint is actually uq_vote_voter_election; otherwise rethrow the
+ *      original exception so it surfaces as an unexpected error rather than
+ *      a misleading duplicate-vote message.
+ *
+ * Fix #20: Replaced all RuntimeException usages with specific domain
+ *   exceptions: AuthenticatedVoterNotFoundException, VoteSerializationException.
+ *
+ * Fix #6 note: Election.isActive() now enforces the time window (startTime/endTime)
+ *   in addition to status=ACTIVE. No change needed here — we still call
+ *   election.isActive() which now includes the time check.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class VotingService {
+
+    /** Must match the unique constraint name on Vote (voter_id, election_id). */
+    private static final String DUPLICATE_VOTE_CONSTRAINT = "uq_vote_voter_election";
 
     private final VoterRepository            voterRepository;
     private final ElectionRepository         electionRepository;
@@ -44,27 +72,34 @@ public class VotingService {
     private final VoteRepository             voteRepository;
     private final VoterEligibilityRepository eligibilityRepository;
     private final BlockchainService          blockchainService;
-    private final AuditService               auditService;
     private final CryptoService              cryptoService;
     private final ObjectMapper               objectMapper;
 
     @Transactional
     public VoteResponse castVote(CastVoteRequest request) {
+        return doCastVote(request);
+    }
+
+    private VoteResponse doCastVote(CastVoteRequest request) {
 
         // ── 1. Resolve authenticated voter from JWT ───────────────────────────
         String email = SecurityContextHolder.getContext()
                 .getAuthentication().getName();
+        // Fix #20: replaced RuntimeException with domain exception
         Voter voter = voterRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Authenticated voter not found"));
+                .orElseThrow(AuthenticatedVoterNotFoundException::new);
 
-        // ── 2. Validate election ──────────────────────────────────────────────
+        // ── 2. Validate election exists and is ACTIVE within time window ──────
+        // Election.isActive() now checks BOTH status=ACTIVE AND time window
         Election election = electionRepository.findById(request.getElectionId())
                 .orElseThrow(() -> new ElectionNotFoundException(
                         "Election not found: " + request.getElectionId()));
 
         if (!election.isActive()) {
             throw new ElectionNotActiveException(
-                    "Election '" + election.getTitle() + "' is not currently active");
+                    "Election '" + election.getTitle() + "' is not currently accepting votes. " +
+                    "Status: " + election.getStatus() +
+                    " | Window: " + election.getStartTime() + " – " + election.getEndTime());
         }
 
         // ── 3. Validate candidate belongs to this election ────────────────────
@@ -77,10 +112,10 @@ public class VotingService {
                     "Candidate does not belong to the specified election");
         }
 
-        // ── 4. Duplicate vote check (pessimistic lock) ────────────────────────
-        // Row is created lazily here — no prior enrollment needed.
-        // The pessimistic write lock (SELECT FOR UPDATE) ensures two concurrent
-        // requests for the same voter+election cannot both read hasVoted=false.
+        // ── 4. Pessimistic-lock duplicate vote check ──────────────────────────
+        // Locks an existing VoterEligibility row if present.
+        // If no row exists, creates a new one (lazy — no prior enrollment needed).
+        // The votes unique constraint (fix #7) handles the race where no row exists.
         VoterEligibility eligibility = eligibilityRepository
                 .findByVoterAndElectionForUpdate(voter.getVoterId(), election.getElectionId())
                 .orElseGet(() -> VoterEligibility.builder()
@@ -94,8 +129,7 @@ public class VotingService {
                     "You have already voted in election: '" + election.getTitle() + "'");
         }
 
-        // ── 5. RSA digital signature verification ─────────────────────────────
-        // Payload the client must have signed: voterId:electionId:candidateId
+        // ── 5. RSA signature verification ─────────────────────────────────────
         String signedPayload = voter.getVoterId()       + ":"
                              + election.getElectionId() + ":"
                              + candidate.getCandidateId();
@@ -108,12 +142,10 @@ public class VotingService {
 
         // ── 6. Commit the vote ────────────────────────────────────────────────
 
-        // Mark voter as having voted — still inside the locked transaction
         eligibility.setHasVoted(true);
         eligibility.setVotedAt(LocalDateTime.now());
         eligibilityRepository.save(eligibility);
 
-        // Persist Vote entity
         Vote vote = Vote.builder()
                 .voter(voter)
                 .election(election)
@@ -121,24 +153,40 @@ public class VotingService {
                 .digitalSignature(request.getDigitalSignature())
                 .isValid(true)
                 .build();
-        Vote savedVote = voteRepository.save(vote);
 
-        // Seal into a Block — validator signs it via ConsensusService
+        // Fix #7 (corrected): saveAndFlush forces the INSERT — and therefore
+        // any unique-constraint violation — to happen right here, inside this
+        // try/catch, rather than being deferred to commit time where it would
+        // escape uncaught. Only the specific duplicate-vote constraint is
+        // converted to a business exception; any other integrity violation
+        // (FK, NOT NULL, etc.) is rethrown as-is so it isn't misreported as
+        // "you already voted".
+        Vote savedVote;
+        try {
+            savedVote = voteRepository.saveAndFlush(vote);
+        } catch (DataIntegrityViolationException ex) {
+            if (isDuplicateVoteConstraint(ex)) {
+                log.warn("Duplicate vote detected via DB constraint for voter {} election {}",
+                        voter.getVoterId(), election.getElectionId());
+                throw new DuplicateVoteException(
+                        "You have already voted in election: '" + election.getTitle() + "'");
+            }
+            throw ex;
+        }
+
+        // Seal into a block — synchronized in BlockchainService prevents index races
         String voteDataJson = serializeVote(savedVote);
         Block block = blockchainService.appendBlock(voteDataJson);
 
-        // Link block back to vote
         savedVote.setBlock(block);
         voteRepository.save(savedVote);
 
-        // Update convenience counters (not authoritative — blockchain is)
         candidate.incrementVoteCount();
         candidateRepository.save(candidate);
 
         election.setTotalVotes(election.getTotalVotes() + 1);
         electionRepository.save(election);
 
-        auditService.invalidateCache();
         log.info("Vote cast: voter={} election='{}' candidate='{}' block=#{}",
                 voter.getEmail(), election.getTitle(),
                 candidate.getName(), block.getBlockIndex());
@@ -158,8 +206,36 @@ public class VotingService {
     }
 
     /**
-     * Serializes only the tamper-evident vote fields into the block's voteData.
-     * This JSON is what gets hashed and signed — it must never change after sealing.
+     * Checks whether a DataIntegrityViolationException was caused specifically
+     * by the votes unique constraint (one vote per voter per election), rather
+     * than some other integrity violation (FK mismatch, NOT NULL, etc.).
+     *
+     * Postgres/Hibernate surface the constraint name in the exception's cause
+     * chain (typically a ConstraintViolationException / SQLException message
+     * containing the constraint name), so we check the full cause chain's
+     * messages for it rather than assuming any DataIntegrityViolationException
+     * means "duplicate vote".
+     */
+    private boolean isDuplicateVoteConstraint(DataIntegrityViolationException ex) {
+        Throwable cause = ex;
+        while (cause != null) {
+            String message = cause.getMessage();
+            if (message != null && message.toLowerCase().contains(DUPLICATE_VOTE_CONSTRAINT)) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * Serializes the tamper-evident vote fields into the block's voteData.
+     *
+     * Fix #9 note: voterId IS included in voteData inside the block (needed
+     * for audit integrity — the block must commit to who voted).
+     * It is stripped from the PUBLIC audit response by AuditService.sanitizeVoteData()
+     * before being sent to the frontend. The raw voteData inside the block
+     * intentionally retains voter identity for cryptographic integrity.
      */
     private String serializeVote(Vote vote) {
         try {
@@ -172,7 +248,9 @@ public class VotingService {
             payload.put("timestamp",   vote.getCreatedAt().toString());
             return objectMapper.writeValueAsString(payload);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to serialize vote for block", e);
+            // Fix #20: specific exception instead of RuntimeException
+            throw new VoteSerializationException(
+                    "Failed to serialize vote for block sealing", e);
         }
     }
 }

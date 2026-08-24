@@ -75,10 +75,15 @@ public class TallyService {
                 candidates, blockchainCounts, totalOnChain);
 
         // Step 4: determine winner or tie
+        // Only ever declare a winner when the chain passed integrity validation.
+        // Returning a winner alongside chainValid=false would let a UI (or an
+        // integrator that only checks `winner`) present an unverified result
+        // as if it were certified — that's exactly the failure mode the
+        // chainValid flag exists to prevent.
         boolean isTie = false;
         TallyResponse.CandidateResult winner = null;
 
-        if (!results.isEmpty() && totalOnChain > 0) {
+        if (chainValid && !results.isEmpty() && totalOnChain > 0) {
             int topVotes = results.get(0).getBlockchainVoteCount();
             long topCount = results.stream()
                     .filter(r -> r.getBlockchainVoteCount() == topVotes)

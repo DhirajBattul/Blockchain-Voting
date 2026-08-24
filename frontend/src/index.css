@@ -1,0 +1,883 @@
+/* ── Design tokens ──────────────────────────────────────────────────────
+   Identity: an official ballot / civic-registry paper trail, not a generic
+   SaaS dashboard. Ink navy + oxblood seal accent on a cool paper ground.
+   Serif for headings (evokes printed civic documents), sans for body copy,
+   mono for anything cryptographic (voter IDs, keys) — those are literally
+   hex/base64 data, monospace signals "this is a real credential" rather
+   than "this is a label a designer typeset."
+   ------------------------------------------------------------------------- */
+:root {
+  --color-ink: #16233f;
+  --color-ink-soft: #545b63;
+  --color-paper: #eff1ec;
+  --color-card: #ffffff;
+  --color-seal: #7a2331;
+  --color-seal-soft: #f4e6e8;
+  --color-line: #d8dad2;
+  --color-success: #2f6b4f;
+  --color-success-soft: #e7f0ea;
+  --color-danger: #b3261e;
+  --color-danger-soft: #fbe9e7;
+
+  --font-display: "Source Serif 4", Georgia, serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+
+  --radius: 3px;
+  --shadow-card: 0 1px 2px rgba(22, 35, 63, 0.06), 0 8px 24px rgba(22, 35, 63, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  margin: 0;
+  color: var(--color-ink);
+}
+
+a {
+  color: var(--color-seal);
+}
+
+/* ── Shell ─────────────────────────────────────────────────────────────── */
+
+.page-shell {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.site-header {
+  border-bottom: 1px solid var(--color-line);
+  padding: 18px 24px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.site-header .mark {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.01em;
+}
+
+.site-header .tagline {
+  font-size: 12px;
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.page-main {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 56px 24px;
+}
+
+/* ── Card / form ───────────────────────────────────────────────────────── */
+
+.card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  padding: 32px;
+}
+
+.card .eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-seal);
+  margin-bottom: 8px;
+}
+
+.card h1 {
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+
+.card .sub {
+  color: var(--color-ink-soft);
+  font-size: 13.5px;
+  margin-bottom: 28px;
+}
+
+.field {
+  margin-bottom: 18px;
+}
+
+.field label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-ink-soft);
+  margin-bottom: 6px;
+}
+
+.field input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.field input:focus {
+  outline: none;
+  border-color: var(--color-ink);
+  background: var(--color-card);
+}
+
+.field .hint {
+  font-size: 11.5px;
+  color: var(--color-ink-soft);
+  margin-top: 5px;
+}
+
+.btn {
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: var(--radius);
+  border: none;
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-primary {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #0e1730;
+}
+
+.btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-seal {
+  background: var(--color-seal);
+  color: #fff;
+}
+
+.btn-seal:hover:not(:disabled) {
+  background: #611b26;
+}
+
+.form-footer {
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--color-ink-soft);
+  text-align: center;
+}
+
+.form-footer a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.form-footer a:hover {
+  text-decoration: underline;
+}
+
+/* ── Alerts ────────────────────────────────────────────────────────────── */
+
+.alert {
+  border-radius: var(--radius);
+  padding: 11px 14px;
+  font-size: 13px;
+  margin-bottom: 18px;
+  border: 1px solid transparent;
+}
+
+.alert-danger {
+  background: var(--color-danger-soft);
+  border-color: #eecac6;
+  color: var(--color-danger);
+}
+
+.alert-success {
+  background: var(--color-success-soft);
+  border-color: #cbe2d4;
+  color: var(--color-success);
+}
+
+/* ── Ballot-stub certificate (private key reveal) ─────────────────────────
+   The signature element: the private key is the voter's one physical proof
+   of enrollment, handed over exactly once. Styled like a torn ballot stub /
+   certificate rather than a form field, to visually signal "this is not a
+   password field, this is a document you keep."
+   ------------------------------------------------------------------------- */
+
+.stub {
+  max-width: 480px;
+  width: 100%;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.stub-band {
+  background: var(--color-seal);
+  color: #fff;
+  padding: 14px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.stub-band .stub-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.stub-band .stub-seal {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.stub-body {
+  padding: 28px;
+}
+
+.stub-body h2 {
+  font-size: 19px;
+  margin-bottom: 6px;
+}
+
+.stub-body .sub {
+  color: var(--color-ink-soft);
+  font-size: 13px;
+  margin-bottom: 22px;
+}
+
+.stub-row {
+  margin-bottom: 16px;
+}
+
+.stub-row .stub-row-label {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-ink-soft);
+  margin-bottom: 5px;
+}
+
+.stub-row .stub-row-value {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--color-ink);
+  word-break: break-all;
+  background: var(--color-paper);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.perforation {
+  border: none;
+  border-top: 1.5px dashed var(--color-line);
+  margin: 24px 0;
+}
+
+.stub-warning {
+  background: var(--color-danger-soft);
+  border: 1px solid #eecac6;
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--color-danger);
+  margin-bottom: 20px;
+  line-height: 1.5;
+}
+
+.stub-warning strong {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+}
+
+.stub-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.stub-actions .btn {
+  width: auto;
+  flex: 1;
+}
+
+/* ── Generic typography (originally scoped to .card/.stub-body only;
+   reused standalone in list/detail page headers below) ─────────────────── */
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-seal);
+  margin-bottom: 8px;
+}
+
+.sub {
+  color: var(--color-ink-soft);
+  font-size: 13.5px;
+}
+
+/* ── Header nav + wide page layout ────────────────────────────────────── */
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.mark-link {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  text-decoration: none;
+}
+
+.site-nav {
+  display: flex;
+  gap: 20px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.site-nav a {
+  text-decoration: none;
+  color: var(--color-ink-soft);
+}
+
+.site-nav a:hover {
+  color: var(--color-ink);
+}
+
+.site-header-user {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13.5px;
+}
+
+.site-header-name {
+  color: var(--color-ink-soft);
+  font-weight: 500;
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-seal);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.btn-link:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.page-main-wide {
+  justify-content: center;
+  padding: 40px 24px 64px;
+}
+
+.list-shell,
+.detail-shell {
+  width: 100%;
+  max-width: 760px;
+}
+
+.list-header {
+  margin-bottom: 28px;
+}
+
+.empty-state {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--color-ink-soft);
+  font-size: 14px;
+}
+
+/* ── Election list ─────────────────────────────────────────────────────── */
+
+.election-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.election-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  text-decoration: none;
+  color: var(--color-ink);
+  transition: border-color 0.15s ease;
+}
+
+.election-row:hover {
+  border-color: var(--color-ink);
+}
+
+.election-row-main {
+  min-width: 0;
+}
+
+.election-row-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+
+.election-row-meta {
+  font-size: 12.5px;
+  color: var(--color-ink-soft);
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 28px;
+}
+
+.pagination-status {
+  font-size: 12.5px;
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono);
+}
+
+/* ── Status badge ──────────────────────────────────────────────────────── */
+
+.status-badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.status-draft {
+  background: var(--color-line);
+  color: var(--color-ink-soft);
+}
+
+.status-active {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.status-closed {
+  background: var(--color-seal-soft);
+  color: var(--color-seal);
+}
+
+.status-tallied {
+  background: #e4e9f4;
+  color: var(--color-ink);
+}
+
+/* ── Election detail ───────────────────────────────────────────────────── */
+
+.detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.detail-header h1 {
+  font-size: 26px;
+}
+
+.detail-meta-row {
+  display: flex;
+  gap: 32px;
+  padding: 18px 0;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 24px;
+  font-size: 14px;
+}
+
+.results-link {
+  width: auto;
+  display: inline-block;
+  padding: 9px 18px;
+  margin-bottom: 24px;
+  text-decoration: none;
+}
+
+.admin-controls {
+  margin-bottom: 28px;
+}
+
+.admin-controls .btn {
+  width: auto;
+  padding: 9px 18px;
+}
+
+.section-title {
+  font-size: 15px;
+  margin-bottom: 14px;
+  margin-top: 32px;
+}
+
+.candidate-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.candidate-card {
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.candidate-name {
+  font-weight: 600;
+  font-size: 14.5px;
+  margin-bottom: 2px;
+}
+
+.candidate-party {
+  font-size: 12px;
+  color: var(--color-seal);
+  font-weight: 500;
+}
+
+.candidate-desc {
+  font-size: 12.5px;
+  color: var(--color-ink-soft);
+  margin-top: 6px;
+}
+
+/* ── Voting form ───────────────────────────────────────────────────────── */
+
+.vote-card {
+  max-width: none;
+  margin-top: 28px;
+}
+
+.candidate-select-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.candidate-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.candidate-select:hover {
+  border-color: var(--color-ink-soft);
+}
+
+.candidate-select-active {
+  border-color: var(--color-ink);
+  background: var(--color-paper);
+}
+
+.candidate-select input[type="radio"] {
+  margin-top: 3px;
+}
+
+.field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: none;
+  border-color: var(--color-ink);
+  background: var(--color-card);
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.candidate-draft {
+  margin-bottom: 8px;
+}
+
+.vote-receipt {
+  margin-top: 28px;
+  max-width: none;
+}
+
+/* ── Results page ──────────────────────────────────────────────────────── */
+
+.integrity-banner {
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 22px;
+}
+
+.integrity-ok {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  border: 1px solid #cbe2d4;
+}
+
+.integrity-bad {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: 1px solid #eecac6;
+}
+
+.winner-card {
+  background: var(--color-seal-soft);
+  border: 1px solid #ecd3d6;
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  margin-bottom: 24px;
+}
+
+.winner-name {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-seal);
+}
+
+.results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.result-row {
+  padding-bottom: 4px;
+}
+
+.result-row-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+}
+
+.result-rank {
+  font-family: var(--font-mono);
+  color: var(--color-ink-soft);
+}
+
+.result-name {
+  font-weight: 600;
+  flex: 1;
+}
+
+.result-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-ink-soft);
+}
+
+.result-bar-track {
+  height: 8px;
+  background: var(--color-line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.result-bar-fill {
+  height: 100%;
+  background: var(--color-ink);
+  border-radius: 999px;
+}
+
+.result-mismatch {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-danger);
+}
+
+.results-footer {
+  margin-top: 28px;
+  font-size: 12px;
+  color: var(--color-ink-soft);
+  font-family: var(--font-mono);
+}
+
+/* ── Audit / block explorer ───────────────────────────────────────────── */
+
+.audit-stats {
+  display: flex;
+  gap: 40px;
+  padding: 18px 0;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 8px;
+}
+
+.audit-stat-value {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.block-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.block-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+}
+
+.block-row-invalid {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.block-row-index {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--color-ink-soft);
+  width: 48px;
+  flex-shrink: 0;
+}
+
+.block-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.block-hash {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 11.5px;
+}
+
+.block-row-meta {
+  font-size: 11.5px;
+  color: var(--color-ink-soft);
+  margin-top: 3px;
+}
+
+.block-row-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-success);
+  white-space: nowrap;
+}
+
+.block-row-invalid .block-row-status {
+  color: var(--color-danger);
+}
+
+@media (max-width: 640px) {
+  .site-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+  .detail-meta-row {
+    flex-direction: column;
+    gap: 12px;
+  }
+}

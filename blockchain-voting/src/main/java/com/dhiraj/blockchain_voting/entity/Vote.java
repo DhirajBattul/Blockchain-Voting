@@ -7,7 +7,20 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "votes")
+@Table(
+	    name = "votes",
+	    uniqueConstraints = {
+	        @UniqueConstraint(
+	            name = "uq_vote_voter_election",
+	            columnNames = {"voter_id", "election_id"}
+	        )
+	    },
+	    indexes = {
+	        @Index(name = "idx_votes_voter_election", columnList = "voter_id, election_id"),
+	        @Index(name = "idx_votes_election_id",    columnList = "election_id"),
+	        @Index(name = "idx_votes_created_at",     columnList = "created_at")
+	    }
+	)
 @Getter @Setter
 @NoArgsConstructor @AllArgsConstructor
 @Builder
